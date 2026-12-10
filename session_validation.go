@@ -108,27 +108,30 @@ func (x *executor) validateSession(ctx context.Context, params json.RawMessage) 
 
 	target := studioOrigin + "/apps"
 	if v.authUser > 0 {
-		target = studioOrigin + "/u/" + strconv.Itoa(v.authUser) + "/apps"
+		target = studioOrigin + "/u/" + strconv.Itoa(v.authUser) + "/apps?authuser=" + strconv.Itoa(v.authUser)
 	}
-	target += "?authuser=" + strconv.Itoa(v.authUser)
 	headCtx, cancel := context.WithTimeout(ctx, sessionHeadTimeout)
 	status, _, headErr := v.fetch(headCtx, "head", http.MethodHead, target)
 	cancel()
 	if headErr != nil {
 		v.networkFailure(headErr)
-		return v.result, nil
+	} else {
+		// Match the browser check: accept normal page access, and confirm auth
+		// doubts by GET navigation. An HTTP rejection alone is not expired login.
+		switch {
+		case status >= 200 && status < 300:
+			v.set("valid", "page_accessible")
+		case sessionRedirect(status) || status == http.StatusUnauthorized || status == http.StatusForbidden ||
+			status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented:
+			v.confirmDocument(ctx, target)
+		default:
+			v.httpFailure(status)
+		}
 	}
-
-	// Match the browser check: accept normal page access, and confirm auth
-	// doubts by GET navigation. An HTTP rejection alone is not expired login.
-	switch {
-	case status >= 200 && status < 300:
-		v.set("valid", "page_accessible")
-	case sessionRedirect(status) || status == http.StatusUnauthorized || status == http.StatusForbidden ||
-		status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented:
-		v.confirmDocument(ctx, target)
-	default:
-		v.httpFailure(status)
+	if v.result.State != "auth_required" {
+		if _, authErr := v.session.authorization(); authErr != nil {
+			v.set("auth_required", "missing_auth_cookies")
+		}
 	}
 	return v.result, nil
 }
@@ -158,6 +161,7 @@ func sessionRedirect(status int) bool {
 // Only follow same-application HTTPS redirects. Classify Google sign-in targets
 // without requesting them; no HTML parsing, frontend execution or auth RPC.
 func (v *sessionValidator) confirmDocument(ctx context.Context, target string) {
+	seen := map[string]bool{target: true}
 	for hop := 0; hop <= sessionRedirectLimit; hop++ {
 		status, headers, err := v.fetch(ctx, "navigation", http.MethodGet, target)
 		if err != nil {
@@ -185,17 +189,18 @@ func (v *sessionValidator) confirmDocument(ctx context.Context, target string) {
 			kind := "google_account_flow"
 			path := strings.ToLower(next.Path)
 			switch {
-			case strings.Contains(path, "accountchooser"):
-				v.set("unknown", "account_selection_required")
 			case strings.Contains(path, "/signin/challenge/"):
 				kind = "google_verification"
 				v.set("auth_required", "interactive_verification_required")
+			case strings.Contains(path, "accountchooser"):
+				kind = "google_account_chooser"
+				v.set("auth_required", "account_selection_required")
 			case strings.HasPrefix(path, "/servicelogin") || strings.HasPrefix(path, "/interactivelogin") ||
 				strings.Contains(path, "/signin"):
 				kind = "google_sign_in"
 				v.set("auth_required", "sign_in_required")
 			default:
-				v.set("unknown", "account_flow_required")
+				v.set("auth_required", "account_flow_required")
 			}
 			v.result.Evidence[len(v.result.Evidence)-1].RedirectKind = kind
 			return // no Cookie or Authorization is sent to this redirect target
@@ -205,10 +210,6 @@ func (v *sessionValidator) confirmDocument(ctx context.Context, target string) {
 			return
 		}
 		v.result.Evidence[len(v.result.Evidence)-1].RedirectKind = "aistudio"
-		if hop == sessionRedirectLimit {
-			v.set("unknown", "redirect_limit")
-			return
-		}
 		q := next.Query()
 		if selected := q.Get("authuser"); selected != "" && selected != strconv.Itoa(v.authUser) {
 			v.set("unknown", "account_selection_required")
@@ -219,9 +220,21 @@ func (v *sessionValidator) confirmDocument(ctx context.Context, target string) {
 			v.set("unknown", "account_selection_required")
 			return
 		}
-		q.Set("authuser", strconv.Itoa(v.authUser))
-		next.RawQuery, next.Fragment = q.Encode(), ""
-		target = next.String()
+		if hop == sessionRedirectLimit {
+			v.set("unknown", "redirect_limit")
+			return
+		}
+		if len(headers.Values("Set-Cookie")) > 0 {
+			clear(seen)
+		}
+		next.Fragment = ""
+		nextTarget := next.String()
+		if seen[nextTarget] {
+			v.set("unknown", "redirect_loop")
+			return
+		}
+		seen[nextTarget] = true
+		target = nextTarget
 	}
 }
 
