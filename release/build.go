@@ -234,17 +234,6 @@ func (t *tool) release(target string) error {
 	if err := copyFile(binary, filepath.Join(stage, info.Binary), 0755); err != nil {
 		return err
 	}
-	for _, name := range packageFiles {
-		source := filepath.Join(t.root, name)
-		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if err := copyFile(source, filepath.Join(stage, name), 0644); err != nil {
-			return err
-		}
-	}
 	if err := writeJSON(filepath.Join(stage, "release-info.json"), info); err != nil {
 		return err
 	}

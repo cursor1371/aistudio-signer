@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -82,7 +81,7 @@ func verifyArchive(name string, expected releaseInfo) error {
 	seen := make(map[string]bool)
 	var total uint64
 	for _, entry := range z.File {
-		allowed := entry.Name == expected.Binary || entry.Name == "release-info.json" || slices.Contains(packageFiles, entry.Name)
+		allowed := entry.Name == expected.Binary || entry.Name == "release-info.json"
 		if !allowed || seen[entry.Name] || !entry.Mode().IsRegular() {
 			return fmt.Errorf("unexpected package entry: %s", entry.Name)
 		}
@@ -111,8 +110,6 @@ func verifyArchive(name string, expected releaseInfo) error {
 			if !strings.HasPrefix(expected.Target, "windows-") && entry.Mode()&0111 == 0 {
 				err = errors.New("executable permission missing from ZIP")
 			}
-		default:
-			_, err = io.Copy(io.Discard, r)
 		}
 		err = errors.Join(err, r.Close())
 		if err != nil {

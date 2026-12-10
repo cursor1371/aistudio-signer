@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	egressURL      = "https://ipinfo.io/json"
-	egressInterval = 5 * time.Minute
+	egressURL      = "https://geo.wuzm.cc/json"
+	egressInterval = 10 * time.Minute
 	egressTimeout  = 10 * time.Second
 )
 

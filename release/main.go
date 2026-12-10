@@ -55,7 +55,6 @@ var (
 	hashPattern        = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	repositoryPattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	macOSPattern       = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
-	packageFiles       = []string{"LICENSE", "NOTICE", "README.md", "config.example.json"}
 )
 
 type tool struct {
